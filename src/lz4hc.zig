@@ -736,7 +736,7 @@ fn compressOptimal(
             true,
         );
 
-        if (first_match.len == 0) {
+        if (first_match.len < MINMATCH) {
             ip += 1;
             continue;
         }
@@ -803,7 +803,7 @@ fn compressOptimal(
                 true,
             );
 
-            if (new_match.len == 0) continue;
+            if (new_match.len < MINMATCH) continue;
 
             if (@as(usize, @intCast(new_match.len)) > sufficient_len or
                 new_match.len + @as(i32, @intCast(cur)) >= @as(i32, LZ4_OPT_NUM))
