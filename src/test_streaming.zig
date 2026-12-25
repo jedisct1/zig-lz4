@@ -149,4 +149,8 @@ test "ring buffer size calculation" {
 
     const size2 = lz4.decoderRingBufferSize(0);
     try testing.expectEqual(@as(usize, 0), size2);
+
+    try testing.expect(lz4.decoderRingBufferSize(lz4.LZ4_MAX_INPUT_SIZE) > lz4.LZ4_MAX_INPUT_SIZE);
+    try testing.expectEqual(0, lz4.decoderRingBufferSize(lz4.LZ4_MAX_INPUT_SIZE + 1));
+    try testing.expectEqual(0, lz4.decoderRingBufferSize(std.math.maxInt(usize)));
 }
