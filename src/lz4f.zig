@@ -556,3 +556,38 @@ test "LZ4F with content checksum" {
 
     try testing.expectEqualSlices(u8, input, decompressed[0..decompressed_size]);
 }
+
+test "LZ4F malformed frames are rejected" {
+    const testing = std.testing;
+    const allocator = testing.allocator;
+
+    // Nothing repeats in this input, so it gets stored as a raw block.
+    const input = "0123456789abcdefghijklmnopqrstuvwxyzAB";
+    var compressed: [compressFrameBound(input.len, null)]u8 = undefined;
+    const compressed_size = try compressFrame(allocator, input, &compressed, null);
+    var decompressed: [input.len]u8 = undefined;
+    for (0..compressed_size) |len| {
+        try testing.expect(std.meta.isError(decompressFrame(allocator, compressed[0..len], &decompressed)));
+    }
+    try testing.expectError(Error.FrameSizeWrong, decompressFrame(allocator, compressed[0 .. compressed_size - ENDMARK_SIZE], &decompressed));
+    try testing.expectError(Error.DstMaxSizeTooSmall, decompressFrame(allocator, compressed[0..compressed_size], decompressed[0 .. input.len - 1]));
+
+    // A block can't be bigger than the frame's max block size, whether it's stored raw or compressed.
+    const max_block_size = 64 * 1024;
+    const frame = try allocator.alloc(u8, HEADER_SIZE_MIN + BLOCK_HEADER_SIZE + max_block_size + 1 + ENDMARK_SIZE);
+    defer allocator.free(frame);
+    const out = try allocator.alloc(u8, 2 * max_block_size);
+    defer allocator.free(out);
+    const header_size = try writeFrameHeader(frame, .{ .frameInfo = .{ .blockSizeID = .max64KB } });
+    @memset(frame[header_size..], 0);
+
+    mem.writeInt(u32, frame[header_size..][0..4], 0x80000000 | (max_block_size + 1), .little);
+    try testing.expectError(Error.MaxBlockSizeInvalid, decompressFrame(allocator, frame, out));
+
+    const zeros: [max_block_size + 1]u8 = @splat(0);
+    const block_len = try lz4.compressFast(&zeros, frame[header_size + BLOCK_HEADER_SIZE ..], 1);
+    mem.writeInt(u32, frame[header_size..][0..4], @intCast(block_len), .little);
+    const end = header_size + BLOCK_HEADER_SIZE + block_len;
+    mem.writeInt(u32, frame[end..][0..4], 0, .little);
+    try testing.expectError(Error.DecompressionFailed, decompressFrame(allocator, frame[0 .. end + ENDMARK_SIZE], out));
+}
