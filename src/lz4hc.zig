@@ -439,43 +439,41 @@ fn insertAndGetWiderMatch(
         match_index -= delta;
     }
 
-    // Pattern analysis, only for levels with large search depth. A chain
-    // delta of 1 indicates a possibly repeated pattern.
-    if (pattern_analysis and result.len > 0) {
+    // Pattern analysis, only for levels with large search depth.
+    // A chain delta of 1 hints at a repeated pattern, which is only worth a look if the chain walk stopped inside the search window.
+    if (pattern_analysis and result.len > 0 and match_index > lowest_match_index) {
         const delta = ctx.chainTable[match_index & LZ4HC_MAXD_MASK];
         if (delta == 1 and isRepetitivePattern(pattern)) {
             const src_pattern_length = countPattern(ip + 4, i_high_limit, pattern) + 4;
 
             const match_candidate_idx = match_index - 1;
-            if (match_candidate_idx >= lowest_match_index and match_candidate_idx >= dict_idx) {
-                const match_ptr = prefix_ptr + (match_candidate_idx - prefix_idx);
+            const match_ptr = prefix_ptr + (match_candidate_idx - prefix_idx);
 
-                if (readU32(match_ptr) == pattern) {
-                    const forward_pattern_length = countPattern(match_ptr + 4, i_high_limit, pattern) + 4;
-                    const back_length = reverseCountPattern(match_ptr, prefix_ptr, pattern);
+            if (readU32(match_ptr) == pattern) {
+                const forward_pattern_length = countPattern(match_ptr + 4, i_high_limit, pattern) + 4;
+                const back_length = reverseCountPattern(match_ptr, prefix_ptr, pattern);
 
-                    // Do not extend backward beyond lowest_match_index.
-                    const limited_back_length = match_candidate_idx -
-                        @max(match_candidate_idx - @as(u32, @intCast(back_length)), lowest_match_index);
-                    const current_segment_length = limited_back_length + forward_pattern_length;
+                // Do not extend backward beyond lowest_match_index.
+                const limited_back_length = match_candidate_idx -
+                    @max(match_candidate_idx - @as(u32, @intCast(back_length)), lowest_match_index);
+                const current_segment_length = limited_back_length + forward_pattern_length;
 
-                    const max_ml: i32 = @intCast(@min(current_segment_length, src_pattern_length));
+                const max_ml: i32 = @intCast(@min(current_segment_length, src_pattern_length));
 
-                    const new_match_index = if (current_segment_length >= src_pattern_length and
-                        forward_pattern_length <= src_pattern_length)
-                        // Position at the end of the pattern.
-                        match_candidate_idx + @as(u32, @intCast(forward_pattern_length)) - @as(u32, @intCast(src_pattern_length))
-                    else
-                        // Position at the beginning of the pattern.
-                        match_candidate_idx - @as(u32, @intCast(limited_back_length));
+                const new_match_index = if (current_segment_length >= src_pattern_length and
+                    forward_pattern_length <= src_pattern_length)
+                    // Position at the end of the pattern.
+                    match_candidate_idx + @as(u32, @intCast(forward_pattern_length)) - @as(u32, @intCast(src_pattern_length))
+                else
+                    // Position at the beginning of the pattern.
+                    match_candidate_idx - @as(u32, @intCast(limited_back_length));
 
-                    if (max_ml > result.len and (ip_index - new_match_index) <= LZ4_DISTANCE_MAX) {
-                        result = .{
-                            .len = max_ml,
-                            .off = @intCast(ip_index - new_match_index),
-                            .back = 0,
-                        };
-                    }
+                if (max_ml > result.len and (ip_index - new_match_index) <= LZ4_DISTANCE_MAX) {
+                    result = .{
+                        .len = max_ml,
+                        .off = @intCast(ip_index - new_match_index),
+                        .back = 0,
+                    };
                 }
             }
         }
