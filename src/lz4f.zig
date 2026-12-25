@@ -388,7 +388,7 @@ pub fn decompressFrame(
     var content_checksum = std.hash.XxHash32.init(0);
 
     while (src_pos < src.len) {
-        if (src_pos + BLOCK_HEADER_SIZE > src.len) return Error.FrameSizeWrong;
+        if (BLOCK_HEADER_SIZE > src.len - src_pos) return Error.FrameSizeWrong;
 
         const block_header = mem.readInt(u32, src[src_pos..][0..4], .little);
         src_pos += BLOCK_HEADER_SIZE;
@@ -399,13 +399,13 @@ pub fn decompressFrame(
         const is_uncompressed = (block_header & 0x80000000) != 0;
         const block_data_size = block_header & 0x7FFFFFFF;
 
-        if (src_pos + block_data_size > src.len) return Error.FrameSizeWrong;
+        if (block_data_size > src.len - src_pos) return Error.FrameSizeWrong;
 
         const block_data = src[src_pos..][0..block_data_size];
         src_pos += block_data_size;
 
         if (frame_info.blockChecksumFlag == .enabled) {
-            if (src_pos + BLOCK_CHECKSUM_SIZE > src.len) return Error.FrameSizeWrong;
+            if (BLOCK_CHECKSUM_SIZE > src.len - src_pos) return Error.FrameSizeWrong;
             const stored_checksum = mem.readInt(u32, src[src_pos..][0..4], .little);
             if (stored_checksum != std.hash.XxHash32.hash(0, block_data)) {
                 return Error.BlockChecksumInvalid;
@@ -414,7 +414,7 @@ pub fn decompressFrame(
         }
 
         const decompressed_size = if (is_uncompressed) blk: {
-            if (dst_pos + block_data_size > dst.len) return Error.DstMaxSizeTooSmall;
+            if (block_data_size > dst.len - dst_pos) return Error.DstMaxSizeTooSmall;
             @memcpy(dst[dst_pos..][0..block_data_size], block_data);
             break :blk block_data_size;
         } else lz4.decompressSafe(block_data, dst[dst_pos..]) catch {
@@ -429,7 +429,7 @@ pub fn decompressFrame(
     }
 
     if (frame_info.contentChecksumFlag == .enabled) {
-        if (src_pos + CONTENT_CHECKSUM_SIZE > src.len) return Error.FrameSizeWrong;
+        if (CONTENT_CHECKSUM_SIZE > src.len - src_pos) return Error.FrameSizeWrong;
         const stored_checksum = mem.readInt(u32, src[src_pos..][0..4], .little);
         if (stored_checksum != content_checksum.final()) {
             return Error.ContentChecksumInvalid;
