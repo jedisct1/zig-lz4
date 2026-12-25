@@ -175,12 +175,13 @@ fn decodeBD(bd: u8) Error!BlockSizeID {
 }
 
 /// Maximum compressed size for frame compression of `src_size` bytes.
+/// Returns 0 if `src_size` is too large.
 pub fn compressFrameBound(src_size: usize, prefs: ?Preferences) usize {
     const preferences = prefs orelse Preferences{};
     const block_size = preferences.frameInfo.blockSizeID.toBlockSize() catch 65536;
 
-    const num_blocks = (src_size + block_size - 1) / block_size;
-    var per_block = BLOCK_HEADER_SIZE + lz4.compressBound(block_size);
+    const num_blocks = @divCeil(src_size, block_size);
+    var per_block = BLOCK_HEADER_SIZE;
     if (preferences.frameInfo.blockChecksumFlag == .enabled) {
         per_block += BLOCK_CHECKSUM_SIZE;
     }
@@ -190,7 +191,7 @@ pub fn compressFrameBound(src_size: usize, prefs: ?Preferences) usize {
         result += CONTENT_CHECKSUM_SIZE;
     }
 
-    return result;
+    return std.math.add(usize, result, src_size) catch 0;
 }
 
 fn writeFrameHeader(dst: []u8, prefs: Preferences) Error!usize {
@@ -239,9 +240,9 @@ pub fn compressFrame(
     _ = allocator; // kept for API consistency
     const preferences = prefs orelse Preferences{};
 
-    if (dst.len < compressFrameBound(src.len, preferences)) {
-        return Error.DstMaxSizeTooSmall;
-    }
+    const bound = compressFrameBound(src.len, preferences);
+    if (bound == 0) return Error.SrcSizeTooLarge;
+    if (dst.len < bound) return Error.DstMaxSizeTooSmall;
 
     var dst_pos = try writeFrameHeader(dst, preferences);
 
