@@ -456,10 +456,12 @@ test "LZ4F frame header encoding/decoding" {
             .blockMode = .independent,
             .contentChecksumFlag = .enabled,
             .contentSize = 12345,
+            .dictID = 7,
         },
     };
 
     const header_len = try writeFrameHeader(&buf, prefs);
+    try testing.expectError(Error.DstMaxSizeTooSmall, writeFrameHeader(buf[0 .. header_len - 1], prefs));
     try testing.expect(header_len >= HEADER_SIZE_MIN);
     try testing.expect(header_len <= HEADER_SIZE_MAX);
 
