@@ -126,13 +126,6 @@ fn headerChecksum(data: []const u8) u8 {
     return @truncate(std.hash.XxHash32.hash(0, data) >> 8);
 }
 
-fn mapCompressionError(err: lz4.Error) Error {
-    return switch (err) {
-        lz4.Error.OutputTooSmall => Error.DstMaxSizeTooSmall,
-        else => Error.Generic,
-    };
-}
-
 fn encodeFLG(info: FrameInfo) u8 {
     var flg: u8 = 0x40; // version 01 in bits 7-6
 
@@ -266,29 +259,27 @@ pub fn compressFrame(
         }
 
         const block_start = dst_pos + BLOCK_HEADER_SIZE;
-        const dst_block = dst[block_start..];
+        const dst_block = dst[block_start..][0 .. block_len - 1];
 
-        const compressed_size = if (preferences.compressionLevel > 0)
-            lz4hc.compressHC(src_block, dst_block, preferences.compressionLevel) catch |err|
-                return mapCompressionError(err)
+        // The frame bound only leaves room for raw blocks, so a block that doesn't get smaller is stored as is.
+        const stored_size = (if (preferences.compressionLevel > 0)
+            lz4hc.compressHC(src_block, dst_block, preferences.compressionLevel)
         else
-            lz4.compressFast(src_block, dst_block, 1) catch |err|
-                return mapCompressionError(err);
+            lz4.compressFast(src_block, dst_block, 1)) catch |err| switch (err) {
+            error.OutputTooSmall => block_len,
+            else => return Error.Generic,
+        };
 
-        // Store the block uncompressed when compression does not help.
-        const store_uncompressed = compressed_size >= block_len;
-        const actual_size = if (store_uncompressed) block_len else compressed_size;
-
-        var block_header: u32 = @intCast(actual_size);
-        if (store_uncompressed) {
+        var block_header: u32 = @intCast(stored_size);
+        if (stored_size == block_len) {
             block_header |= 0x80000000;
             @memcpy(dst[block_start..][0..block_len], src_block);
         }
         mem.writeInt(u32, dst[dst_pos..][0..4], block_header, .little);
-        dst_pos = block_start + actual_size;
+        dst_pos = block_start + stored_size;
 
         if (preferences.frameInfo.blockChecksumFlag == .enabled) {
-            const checksum = std.hash.XxHash32.hash(0, dst[block_start..][0..actual_size]);
+            const checksum = std.hash.XxHash32.hash(0, dst[block_start..][0..stored_size]);
             mem.writeInt(u32, dst[dst_pos..][0..4], checksum, .little);
             dst_pos += BLOCK_CHECKSUM_SIZE;
         }
