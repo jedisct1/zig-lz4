@@ -399,6 +399,7 @@ pub fn decompressFrame(
         const is_uncompressed = (block_header & 0x80000000) != 0;
         const block_data_size = block_header & 0x7FFFFFFF;
 
+        if (block_data_size > block_size) return Error.MaxBlockSizeInvalid;
         if (block_data_size > src.len - src_pos) return Error.FrameSizeWrong;
 
         const block_data = src[src_pos..][0..block_data_size];
@@ -417,7 +418,7 @@ pub fn decompressFrame(
             if (block_data_size > dst.len - dst_pos) return Error.DstMaxSizeTooSmall;
             @memcpy(dst[dst_pos..][0..block_data_size], block_data);
             break :blk block_data_size;
-        } else lz4.decompressSafe(block_data, dst[dst_pos..]) catch {
+        } else lz4.decompressSafe(block_data, dst[dst_pos..][0..@min(block_size, dst.len - dst_pos)]) catch {
             return Error.DecompressionFailed;
         };
 
