@@ -375,15 +375,13 @@ pub fn decompressFrame(
     src: []const u8,
     dst: []u8,
 ) Error!usize {
+    _ = allocator; // kept for API consistency
     const header = try parseFrameHeader(src);
     const frame_info = header.info;
     var src_pos = header.size;
     var dst_pos: usize = 0;
 
     const block_size = try frame_info.blockSizeID.toBlockSize();
-
-    const block_buffer = try allocator.alloc(u8, block_size);
-    defer allocator.free(block_buffer);
 
     var content_checksum = std.hash.XxHash32.init(0);
 
@@ -494,8 +492,9 @@ test "LZ4F compress/decompress frame" {
     const decompressed = try allocator.alloc(u8, input.len);
     defer allocator.free(decompressed);
 
+    // Decompressing shouldn't allocate anything.
     const decompressed_size = try decompressFrame(
-        allocator,
+        testing.failing_allocator,
         compressed[0..compressed_size],
         decompressed,
     );
