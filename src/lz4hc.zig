@@ -1205,3 +1205,39 @@ pub const StreamHC = struct {
         return dict_size;
     }
 };
+
+test "HC round trip at levels 9 to 12 on edge cases" {
+    // Long matches make the optimal parser stop early.
+    var pattern: [64 * 1024]u8 = undefined;
+    for (&pattern, 5 * pattern.len..) |*b, i| b.* = @truncate(((i * 7) % 251) / 9);
+
+    // Some hash chains end at index 0.
+    var chain_end: [70_000]u8 = undefined;
+    var prng = std.Random.DefaultPrng.init(1);
+    prng.random().bytes(&chain_end);
+    @memset(chain_end[2000..][0..8], 'A');
+    @memset(chain_end[65_530..][0..16], 'A');
+
+    // Lined up so that level 12 finds no match right before the end of its search window.
+    var window_end: [20_095]u8 = undefined;
+    prng = std.Random.DefaultPrng.init(5);
+    prng.random().bytes(&window_end);
+    const p = 15_000;
+    @memcpy(window_end[p - 200 ..][0..200], window_end[1000..][0..200]);
+    @memcpy(window_end[p..][0..4092], window_end[3000..][0..4092]);
+    @memcpy(window_end[10_000..][0..4074], window_end[3018..][0..4074]);
+    if (window_end[p + 4092] == window_end[3000 + 4092]) window_end[p + 4092] +%= 1;
+    @memcpy(window_end[14_074..][0..3], window_end[p + 4092 ..][0..3]);
+    if (window_end[p + 4095] == window_end[14_077]) window_end[p + 4095] +%= 1;
+
+    var dst: [lz4.compressBound(chain_end.len)]u8 = undefined;
+    var out: [chain_end.len]u8 = undefined;
+    for ([_][]const u8{ &pattern, &chain_end, &window_end }) |src| {
+        var level: i32 = 9;
+        while (level <= LZ4HC_CLEVEL_MAX) : (level += 1) {
+            const n = try compressHC(src, &dst, level);
+            const d = try lz4.decompressSafe(dst[0..n], &out);
+            try std.testing.expectEqualSlices(u8, src, out[0..d]);
+        }
+    }
+}
