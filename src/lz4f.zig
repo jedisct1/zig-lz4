@@ -201,7 +201,10 @@ pub fn compressFrameBound(src_size: usize, prefs: ?Preferences) usize {
 }
 
 fn writeFrameHeader(dst: []u8, prefs: Preferences) Error!usize {
-    if (dst.len < HEADER_SIZE_MIN) return Error.DstMaxSizeTooSmall;
+    var header_size = HEADER_SIZE_MIN;
+    if (prefs.frameInfo.contentSize != 0) header_size += 8;
+    if (prefs.frameInfo.dictID != 0) header_size += 4;
+    if (dst.len < header_size) return Error.DstMaxSizeTooSmall;
 
     var pos: usize = 0;
 
@@ -217,13 +220,11 @@ fn writeFrameHeader(dst: []u8, prefs: Preferences) Error!usize {
     const descriptor_start = 4; // after the magic number
 
     if (prefs.frameInfo.contentSize != 0) {
-        if (dst.len < pos + 8) return Error.DstMaxSizeTooSmall;
         mem.writeInt(u64, dst[pos..][0..8], prefs.frameInfo.contentSize, .little);
         pos += 8;
     }
 
     if (prefs.frameInfo.dictID != 0) {
-        if (dst.len < pos + 4) return Error.DstMaxSizeTooSmall;
         mem.writeInt(u32, dst[pos..][0..4], prefs.frameInfo.dictID, .little);
         pos += 4;
     }
