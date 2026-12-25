@@ -724,7 +724,7 @@ fn compressOptimal(
 
     const sufficient_len = @min(sufficient_length, LZ4_OPT_NUM - 1);
 
-    outer: while (@intFromPtr(ip) <= @intFromPtr(mflimit)) {
+    while (@intFromPtr(ip) <= @intFromPtr(mflimit)) {
         const llen: i32 = @intCast(@intFromPtr(ip) - @intFromPtr(anchor));
 
         insertHC(ctx, ip);
@@ -783,11 +783,13 @@ fn compressOptimal(
             };
         }
 
-        var cur: usize = 1;
-        while (cur < last_match_pos) : (cur += 1) {
-            const cur_ptr: [*]const u8 = ip + cur;
+        // The last match of the path, which starts at `cur`.
+        var best_mlen: i32 = undefined;
+        var best_off: i32 = undefined;
 
-            if (@intFromPtr(cur_ptr) > @intFromPtr(mflimit)) break;
+        var cur: usize = 1;
+        while (cur < last_match_pos and @intFromPtr(ip + cur) <= @intFromPtr(mflimit)) : (cur += 1) {
+            const cur_ptr: [*]const u8 = ip + cur;
 
             // Skip if the next position has the same or a lower cost.
             if (opt[cur + 1].price <= opt[cur].price) continue;
@@ -808,22 +810,11 @@ fn compressOptimal(
             if (@as(usize, @intCast(new_match.len)) > sufficient_len or
                 new_match.len + @as(i32, @intCast(cur)) >= @as(i32, LZ4_OPT_NUM))
             {
-                // Good enough: encode the recorded path up to cur, then this match.
-                var rp: usize = 0;
-                while (rp < cur) {
-                    if (opt[rp].mlen == 1) {
-                        ip += 1;
-                        rp += 1;
-                        continue;
-                    }
-                    const ml = opt[rp].mlen;
-                    const off = opt[rp].off;
-                    rp += @intCast(ml);
-                    try encodeSequence(&ip, &op, &anchor, ml, off, oend);
-                }
-
-                try encodeSequence(&ip, &op, &anchor, new_match.len, new_match.off, oend);
-                continue :outer;
+                // Good enough: end the path with this match.
+                // The path still has to go through the backtracking below before it can be encoded.
+                best_mlen = new_match.len;
+                best_off = new_match.off;
+                break;
             }
 
             // Prices with literals before the match.
@@ -885,13 +876,13 @@ fn compressOptimal(
                     .price = opt[last_match_pos].price + literalsPrice(@intCast(add_lit)),
                 };
             }
+        } else {
+            best_mlen = opt[last_match_pos].mlen;
+            best_off = opt[last_match_pos].off;
+            cur = last_match_pos - @as(usize, @intCast(best_mlen));
         }
 
         // Backtrack from the last match position to reconstruct the best path.
-        const best_mlen = opt[last_match_pos].mlen;
-        const best_off = opt[last_match_pos].off;
-        cur = last_match_pos - @as(usize, @intCast(best_mlen));
-
         var candidate_pos = cur;
         var selected_match_length = best_mlen;
         var selected_offset = best_off;
@@ -908,7 +899,7 @@ fn compressOptimal(
 
         // Encode all recorded sequences in order.
         r_pos = 0;
-        while (r_pos < last_match_pos) {
+        while (r_pos <= cur) {
             if (opt[r_pos].mlen == 1) {
                 ip += 1;
                 r_pos += 1;
