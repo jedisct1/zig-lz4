@@ -495,58 +495,44 @@ test "LZ4F compress/decompress frame" {
     try testing.expectEqualSlices(u8, input, decompressed[0..decompressed_size]);
 }
 
-test "LZ4F empty input" {
+test "LZ4F frames fit in compressFrameBound bytes" {
     const testing = std.testing;
     const allocator = testing.allocator;
 
-    const input = "";
+    try testing.expectEqual(HEADER_SIZE_MAX + BLOCK_HEADER_SIZE + 35 + ENDMARK_SIZE, compressFrameBound(35, null));
+    try testing.expectEqual(0, compressFrameBound(std.math.maxInt(usize), null));
 
-    const max_compressed = compressFrameBound(input.len, null);
-    const compressed = try allocator.alloc(u8, max_compressed);
-    defer allocator.free(compressed);
+    var prng = std.Random.DefaultPrng.init(0x1234);
+    const random_data = try allocator.alloc(u8, 70_000);
+    defer allocator.free(random_data);
+    prng.random().bytes(random_data);
+    const text = repeatString(4000, "Some text that compresses well. ");
 
-    const compressed_size = try compressFrame(allocator, input, compressed, null);
-    try testing.expect(compressed_size > 0);
+    for ([_][]const u8{ random_data, text }) |data| {
+        for ([_]usize{ 0, 1, 65536, 65537, data.len }) |len| {
+            for ([_]i32{ 0, 9, 12 }) |level| {
+                const input = data[0..len];
+                const prefs: Preferences = .{
+                    .frameInfo = .{
+                        .blockChecksumFlag = .enabled,
+                        .contentChecksumFlag = .enabled,
+                        .contentSize = len,
+                        .dictID = 1,
+                    },
+                    .compressionLevel = level,
+                };
+                const compressed = try allocator.alloc(u8, compressFrameBound(len, prefs));
+                defer allocator.free(compressed);
+                const decompressed = try allocator.alloc(u8, len);
+                defer allocator.free(decompressed);
 
-    const decompressed = try allocator.alloc(u8, 1024);
-    defer allocator.free(decompressed);
-
-    const decompressed_size = try decompressFrame(
-        allocator,
-        compressed[0..compressed_size],
-        decompressed,
-    );
-
-    try testing.expectEqual(@as(usize, 0), decompressed_size);
-}
-
-test "LZ4F with content checksum" {
-    const testing = std.testing;
-    const allocator = testing.allocator;
-
-    const input = "Test data with checksum validation";
-    const prefs = Preferences{
-        .frameInfo = .{
-            .contentChecksumFlag = .enabled,
-        },
-    };
-
-    const max_compressed = compressFrameBound(input.len, prefs);
-    const compressed = try allocator.alloc(u8, max_compressed);
-    defer allocator.free(compressed);
-
-    const compressed_size = try compressFrame(allocator, input, compressed, prefs);
-
-    const decompressed = try allocator.alloc(u8, input.len);
-    defer allocator.free(decompressed);
-
-    const decompressed_size = try decompressFrame(
-        allocator,
-        compressed[0..compressed_size],
-        decompressed,
-    );
-
-    try testing.expectEqualSlices(u8, input, decompressed[0..decompressed_size]);
+                try testing.expectError(Error.DstMaxSizeTooSmall, compressFrame(allocator, input, compressed[0 .. compressed.len - 1], prefs));
+                const compressed_size = try compressFrame(allocator, input, compressed, prefs);
+                const decompressed_size = try decompressFrame(allocator, compressed[0..compressed_size], decompressed);
+                try testing.expectEqualSlices(u8, input, decompressed[0..decompressed_size]);
+            }
+        }
+    }
 }
 
 test "LZ4F malformed frames are rejected" {
