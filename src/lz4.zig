@@ -653,9 +653,9 @@ pub fn freeStreamDecode(stream: *StreamDecode) void {
     stream.destroy();
 }
 
-/// Size of the ring buffer needed for streaming decompression.
+/// Size of the ring buffer needed for streaming decompression, or 0 if `max_block_size` is 0 or too large.
 pub fn decoderRingBufferSize(max_block_size: usize) usize {
-    if (max_block_size == 0) return 0;
+    if (max_block_size == 0 or max_block_size > LZ4_MAX_INPUT_SIZE) return 0;
     return 65536 + 14 + max_block_size;
 }
 

@@ -181,23 +181,24 @@ fn decodeBD(bd: u8) Error!BlockSizeID {
     };
 }
 
-/// Maximum compressed size for frame compression of `src_size` bytes.
+/// Maximum compressed size for frame compression of `src_size` bytes, or 0 on overflow.
 pub fn compressFrameBound(src_size: usize, prefs: ?Preferences) usize {
     const preferences = prefs orelse Preferences{};
     const block_size = preferences.frameInfo.blockSizeID.toBlockSize() catch 65536;
 
-    const num_blocks = (src_size + block_size - 1) / block_size;
+    const num_blocks = if (src_size == 0) 0 else 1 + (src_size - 1) / block_size;
     var per_block = BLOCK_HEADER_SIZE + lz4.compressBound(block_size);
     if (preferences.frameInfo.blockChecksumFlag == .enabled) {
         per_block += BLOCK_CHECKSUM_SIZE;
     }
 
-    var result = HEADER_SIZE_MAX + num_blocks * per_block + ENDMARK_SIZE;
+    const blocks_size = std.math.mul(usize, num_blocks, per_block) catch return 0;
+    var overhead: usize = HEADER_SIZE_MAX + ENDMARK_SIZE;
     if (preferences.frameInfo.contentChecksumFlag == .enabled) {
-        result += CONTENT_CHECKSUM_SIZE;
+        overhead += CONTENT_CHECKSUM_SIZE;
     }
 
-    return result;
+    return std.math.add(usize, overhead, blocks_size) catch return 0;
 }
 
 fn writeFrameHeader(dst: []u8, prefs: Preferences) Error!usize {
@@ -228,6 +229,7 @@ fn writeFrameHeader(dst: []u8, prefs: Preferences) Error!usize {
         pos += 4;
     }
 
+    if (dst.len < pos + 1) return Error.DstMaxSizeTooSmall;
     dst[pos] = headerChecksum(dst[descriptor_start..pos]);
     pos += 1;
 
@@ -245,7 +247,9 @@ pub fn compressFrame(
     _ = allocator; // kept for API consistency
     const preferences = prefs orelse Preferences{};
 
-    if (dst.len < compressFrameBound(src.len, preferences)) {
+    const bound = compressFrameBound(src.len, preferences);
+    if (bound == 0) return Error.SrcSizeTooLarge;
+    if (dst.len < bound) {
         return Error.DstMaxSizeTooSmall;
     }
 
@@ -552,4 +556,23 @@ test "LZ4F with content checksum" {
     );
 
     try testing.expectEqualSlices(u8, input, decompressed[0..decompressed_size]);
+}
+
+test "LZ4F compressFrameBound overflow and writeFrameHeader bounds" {
+    const testing = std.testing;
+
+    try testing.expectEqual(@as(usize, 0), compressFrameBound(std.math.maxInt(usize), null));
+    try testing.expectEqual(@as(usize, 0), compressFrameBound(std.math.maxInt(usize) - 10, null));
+
+    // 4 magic + 1 flg + 1 bd + 8 contentSize = 14 bytes (1 byte short of header checksum)
+    var short_cs: [14]u8 = undefined;
+    try testing.expectError(Error.DstMaxSizeTooSmall, writeFrameHeader(&short_cs, .{
+        .frameInfo = .{ .contentSize = 12345 },
+    }));
+
+    // 4 magic + 1 flg + 1 bd + 4 dictID = 10 bytes (1 byte short of header checksum)
+    var short_dict: [10]u8 = undefined;
+    try testing.expectError(Error.DstMaxSizeTooSmall, writeFrameHeader(&short_dict, .{
+        .frameInfo = .{ .dictID = 1 },
+    }));
 }
