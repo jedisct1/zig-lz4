@@ -387,7 +387,7 @@ pub fn decompressFrame(
 
     var content_checksum = std.hash.XxHash32.init(0);
 
-    while (src_pos < src.len) {
+    while (true) {
         if (BLOCK_HEADER_SIZE > src.len - src_pos) return Error.FrameSizeWrong;
 
         const block_header = mem.readInt(u32, src[src_pos..][0..4], .little);
